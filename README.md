@@ -25,6 +25,11 @@ the morning.
   prickly cacti, a fountain that mends you, sprint stamina, collision,
   a full day cycle with sunset and fireflies, drifting cloud shadows,
   birds, particles, and little WebAudio chimes (silent until first input).
+- Ambient wildlife — deer grazing the meadows and rabbits that startle
+  and hop away as you pass — plus a compass strip under the place name
+  (gold diamond = quest bearing, blue tick = your waypoint), and seven
+  golden apples hidden off the roads for explorers (✦ counter in the HUD;
+  each one mends a little health too).
 - Title, pause, help, map and win screens; click-to-walk, minimap
   waypoints, and mouse-wheel zoom.
 

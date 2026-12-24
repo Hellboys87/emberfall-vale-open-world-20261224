@@ -188,11 +188,11 @@ const G = {
   t: 0,                     // seconds played (animation clock)
   dayT: 0.34,               // 0 dawn … 0.5 noon … 1 next dawn
   stage: 0,                 // quest chain step
-  shards: 0, beaconsLit: 0, coins: 0,
+  shards: 0, beaconsLit: 0, coins: 0, gold: 0,
   dialogue: null, toast: '', toastT: 0,
   waypoint: null, moveTarget: null,
   banner: '', bannerT: 0, place: '',
-  zoom: 1, muted: false, startedAt: 0
+  zoom: 1, muted: false, startedAt: 0, heading: 180
 };
 const P = {
   x: 760, y: 1560, vx: 0, vy: 0, dir: 1, face: 'down', walk: 0, moving: false,
@@ -203,6 +203,46 @@ const BOAT = { x: 2075, y: 1130, angle: 0, bob: 0 };
 const cam = { x: P.x, y: P.y };
 const keys = {};
 const shards = SHARD_SPOTS.map(s => ({ ...s, taken: false }));
+
+/* seven golden apples, tucked off the roads for wanderers who poke
+   into corners — walk over one to pocket it (see the ✦ counter) */
+const GOLDEN = [
+  { x: 430, y: 820 },    // pinewood clearing
+  { x: 955, y: 1145 },   // behind Grainwind Mill
+  { x: 1560, y: 615 },   // below Veil Falls
+  { x: 2250, y: 1425 },  // Mirror Lake's reed shore
+  { x: 420, y: 2185 },   // past Sella's Lighthouse
+  { x: 2760, y: 1900 },  // Sunken Crown Ruin steps
+  { x: 2760, y: 250 }    // snow shoulder of the Dawn Shrine
+].map(a => ({ ...a, taken: false }));
+
+/* ambient wildlife: each critter ambles around its home patch on a
+   slow lissajous wander, so the vale feels lived-in even on the
+   title screen (the animation clock runs in every mode) */
+const WILDLIFE = [
+  { kind: 'deer',   x: 420,  y: 1250, range: 90,  phase: 0.4, coat: '#b07a4a' },
+  { kind: 'deer',   x: 1450, y: 1460, range: 80,  phase: 2.1, coat: '#a06a3e' },
+  { kind: 'deer',   x: 2350, y: 300,  range: 80,  phase: 4.0, coat: '#c08d5a' },
+  { kind: 'deer',   x: 1300, y: 760,  range: 120, phase: 5.3, coat: '#b07a4a' },
+  { kind: 'rabbit', x: 1120, y: 1600, range: 70,  phase: 1.2, coat: '#cfc4b8' },
+  { kind: 'rabbit', x: 620,  y: 1080, range: 80,  phase: 3.3, coat: '#b8a894' },
+  { kind: 'rabbit', x: 1850, y: 1660, range: 75,  phase: 0.9, coat: '#e3d9cc' },
+  { kind: 'rabbit', x: 2355, y: 1100, range: 30,  phase: 2.7, coat: '#cfc4b8' },
+  { kind: 'rabbit', x: 2650, y: 2050, range: 65,  phase: 4.8, coat: '#c9b299' }
+];
+function critterPos(c) {
+  // rabbits startle: hop a little way off when Wren gets close
+  let x = c.x + Math.sin(G.t * 0.14 + c.phase) * c.range;
+  let y = c.y + Math.cos(G.t * 0.11 + c.phase * 1.7) * c.range * 0.45;
+  const d = dist(P.x, P.y, x, y);
+  if (c.kind === 'rabbit' && d < 110 && d > 1) {
+    const push = (110 - d) * 0.9;
+    x += (x - P.x) / d * push;
+    y += (y - P.y) / d * push * 0.6;
+  }
+  const heading = Math.cos(G.t * 0.14 + c.phase) >= 0 ? 1 : -1;
+  return { x, y, dir: heading };
+}
 
 const STAGES = [
   { title: 'A Vale Gone Dark', text: () => 'Speak with Elder Mara in Emberfall Village',
@@ -776,6 +816,94 @@ function drawShard(s) {
   ctx.closePath(); ctx.fill();
 }
 
+/* ---------- wildlife & golden apples ---------- */
+function drawRabbit(x, y, dir, coat, phase) {
+  const hop = Math.abs(Math.sin(G.t * 3.4 + phase)) * 9;
+  shadow(x, y + 3, 15, 5);
+  ctx.save(); ctx.translate(x, y - hop); ctx.scale(dir, 1);
+  ctx.fillStyle = coat;
+  ctx.beginPath(); ctx.ellipse(0, -9, 16, 10, -0.15, 0, 6.29); ctx.fill();      // body
+  ctx.beginPath(); ctx.arc(14, -16, 8, 0, 6.29); ctx.fill();                    // head
+  ctx.beginPath(); ctx.ellipse(10, -30, 3.4, 11, -0.35, 0, 6.29); ctx.fill();   // ears
+  ctx.beginPath(); ctx.ellipse(16, -31, 3.4, 11, 0.15, 0, 6.29); ctx.fill();
+  ctx.fillStyle = '#efb7c4';
+  ctx.beginPath(); ctx.ellipse(10, -30, 1.6, 7, -0.35, 0, 6.29); ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath(); ctx.arc(-16, -13, 5, 0, 6.29); ctx.fill();                   // tail puff
+  ctx.fillStyle = '#2b2118';
+  ctx.beginPath(); ctx.arc(17, -18, 1.8, 0, 6.29); ctx.fill();                  // eye
+  ctx.fillStyle = coat;
+  ctx.beginPath(); ctx.ellipse(8, -2, 7, 3.4, 0, 0, 6.29); ctx.fill();          // feet
+  ctx.beginPath(); ctx.ellipse(-9, -2, 8, 3.8, 0, 0, 6.29); ctx.fill();
+  ctx.restore();
+}
+function drawDeer(x, y, dir, coat, phase) {
+  const graze = Math.sin(G.t * 0.45 + phase) > 0.25;   // head down half the time
+  shadow(x, y + 4, 34, 8);
+  ctx.save(); ctx.translate(x, y); ctx.scale(dir, 1);
+  ctx.strokeStyle = coat; ctx.lineWidth = 6; ctx.lineCap = 'round';
+  for (const [lx, ph] of [[-22, 0], [-15, Math.PI], [17, Math.PI], [24, 0]]) {
+    ctx.beginPath(); ctx.moveTo(lx, -34);
+    ctx.lineTo(lx + Math.sin(G.t * 2.2 + phase + ph) * 4, -2); ctx.stroke();
+  }
+  ctx.fillStyle = coat;
+  ctx.beginPath(); ctx.ellipse(0, -44, 36, 19, 0, 0, 6.29); ctx.fill();         // body
+  ctx.fillStyle = 'rgba(255,244,220,0.75)';
+  for (const [sx, sy] of [[-16, -50], [-2, -40], [12, -52], [-24, -40]])
+    { ctx.beginPath(); ctx.arc(sx, sy, 3.2, 0, 6.29); ctx.fill(); }            // spots
+  ctx.beginPath(); ctx.ellipse(-37, -52, 7, 10, 0.5, 0, 6.29); ctx.fill();      // tail
+  const neckA = graze ? 0.95 : 0.35;                                            // neck angle
+  const hx = 30 + Math.sin(neckA) * 30, hy = -56 + (graze ? 34 : -14);
+  ctx.strokeStyle = coat; ctx.lineWidth = 13;
+  ctx.beginPath(); ctx.moveTo(28, -52); ctx.lineTo(hx, hy + 6); ctx.stroke();
+  ctx.fillStyle = coat;
+  ctx.beginPath(); ctx.ellipse(hx + 6, hy, 13, 8, graze ? 0.7 : 0.15, 0, 6.29); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(hx - 2, hy - 9, 7, 3.6, -0.6, 0, 6.29); ctx.fill(); // ear
+  ctx.strokeStyle = '#8a6a45'; ctx.lineWidth = 3.4;                             // antlers
+  for (const s of [-1, 1]) {
+    ctx.beginPath(); ctx.moveTo(hx - 2, hy - 7);
+    ctx.quadraticCurveTo(hx - 8 + s * 3, hy - 26, hx - 14 + s * 5, hy - 34); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(hx - 7 + s * 2, hy - 22);
+    ctx.lineTo(hx - 2 + s * 6, hy - 30); ctx.stroke();
+  }
+  ctx.fillStyle = '#2b2118';
+  ctx.beginPath(); ctx.arc(hx + 10, hy - 2, 2, 0, 6.29); ctx.fill();            // eye
+  ctx.beginPath(); ctx.arc(hx + 18, hy + 3, 2.6, 0, 6.29); ctx.fill();          // nose
+  ctx.restore();
+}
+function drawGoldenApple(a) {
+  if (a.taken) return;
+  const bob = Math.sin(G.t * 2.8 + a.x * 0.02) * 4;
+  const glow = ctx.createRadialGradient(a.x, a.y - 14 + bob, 2, a.x, a.y - 14 + bob, 44);
+  glow.addColorStop(0, 'rgba(255,215,80,0.8)'); glow.addColorStop(1, 'rgba(255,215,80,0)');
+  ctx.fillStyle = glow;
+  ctx.beginPath(); ctx.arc(a.x, a.y - 14 + bob, 44, 0, 6.29); ctx.fill();
+  shadow(a.x, a.y + 4, 13, 4);
+  ctx.fillStyle = '#f5b921';
+  ctx.beginPath(); ctx.arc(a.x, a.y - 13 + bob, 11, 0, 6.29); ctx.fill();
+  ctx.fillStyle = '#ffd95e';
+  ctx.beginPath(); ctx.arc(a.x - 4, a.y - 17 + bob, 5, 0, 6.29); ctx.fill();
+  ctx.strokeStyle = '#7a4d16'; ctx.lineWidth = 2.6;
+  ctx.beginPath(); ctx.moveTo(a.x, a.y - 23 + bob);
+  ctx.quadraticCurveTo(a.x + 3, a.y - 30 + bob, a.x + 7, a.y - 31 + bob); ctx.stroke();
+  ctx.fillStyle = '#7fc24f';
+  ctx.beginPath(); ctx.ellipse(a.x + 10, a.y - 28 + bob, 6, 3.2, 0.5, 0, 6.29); ctx.fill();
+  // twinkling sparkles so keen eyes spot it off the road
+  ctx.fillStyle = 'rgba(255,240,170,0.95)';
+  for (let i = 0; i < 3; i++) {
+    const tw = 0.5 + 0.5 * Math.sin(G.t * 4 + i * 2.1 + a.x);
+    const sx = a.x + Math.cos(i * 2.4 + G.t * 0.8) * 20;
+    const sy = a.y - 16 + bob + Math.sin(i * 2.4 + G.t * 0.8) * 13;
+    ctx.save(); ctx.translate(sx, sy); ctx.rotate(G.t * 1.5 + i);
+    const r = 3 + tw * 4;
+    ctx.beginPath();
+    ctx.moveTo(0, -r); ctx.lineTo(r * 0.32, -r * 0.32); ctx.lineTo(r, 0);
+    ctx.lineTo(r * 0.32, r * 0.32); ctx.lineTo(0, r); ctx.lineTo(-r * 0.32, r * 0.32);
+    ctx.lineTo(-r, 0); ctx.lineTo(-r * 0.32, -r * 0.32); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+}
+
 /* ---------- people, horse, boat ---------- */
 function drawPerson(x, y, opts) {
   const walk = opts.walk || 0, dir = opts.dir || 1;
@@ -1023,6 +1151,7 @@ function renderWorld() {
     ctx.fillStyle = '#5da354';
     ctx.beginPath(); ctx.ellipse(a.x + 6, a.y - 11, 5, 3, 0.6, 0, 6.29); ctx.fill();
   }
+  for (const a of GOLDEN) if (seen(a.x, a.y)) drawGoldenApple(a);
   for (const c of COINS) {
     if (c.taken || !seen(c.x, c.y)) continue;
     const squash = Math.abs(Math.sin(G.t * 3 + c.x * 0.05));
@@ -1051,6 +1180,13 @@ function renderWorld() {
   add(VILLAGE.y + 90, drawFountain);
   for (const b of BEACONS) add(b.y + 22, () => drawBeacon(b));
   for (const s of shards) add(s.y + 30, () => drawShard(s));
+  for (const c of WILDLIFE) {
+    const pos = critterPos(c);
+    if (!seen(pos.x, pos.y)) continue;
+    add(pos.y, () => c.kind === 'deer'
+      ? drawDeer(pos.x, pos.y, pos.dir, c.coat, c.phase)
+      : drawRabbit(pos.x, pos.y, pos.dir, c.coat, c.phase));
+  }
   for (const n of NPCS) {
     const nx = n.x + Math.sin(G.t * 0.22 + n.x) * n.wander;
     const ny = n.y + Math.cos(G.t * 0.17 + n.y) * n.wander * 0.5;
@@ -1215,16 +1351,73 @@ function drawMinimap(mx, my, mw, mh, big) {
   ctx.fillStyle = '#ffe9a3';
   ctx.fillText('EMBERFALL VALE', mx + 13, my + mh - 10);
 }
+/* compass strip: heading from Wren's motion (or facing when still),
+   gold diamond = quest target bearing, blue tick = waypoint */
+function bearingTo(x, y) {
+  return (Math.atan2(x - P.x, -(y - P.y)) * 180 / Math.PI + 360) % 360;
+}
+function drawCompass() {
+  if (G.mode === 'title') return;
+  const heading = G.heading;
+  const w = 380, x0 = VW / 2 - w / 2, y0 = 80, span = 130;   // degrees on show
+  panel(x0, y0, w, 30);
+  ctx.save();
+  roundRect(x0 + 4, y0 + 3, w - 8, 24, 10); ctx.clip();
+  const names = { 0: 'N', 45: 'NE', 90: 'E', 135: 'SE', 180: 'S', 225: 'SW', 270: 'W', 315: 'NW' };
+  ctx.textAlign = 'center';
+  for (let deg = 0; deg < 360; deg += 15) {
+    let diff = ((deg - heading + 540) % 360) - 180;
+    if (Math.abs(diff) > span / 2) continue;
+    const x = VW / 2 + diff / span * w;
+    const fade = 1 - Math.abs(diff) / (span / 2) * 0.75;
+    if (names[deg]) {
+      ctx.globalAlpha = fade;
+      ctx.font = deg % 90 === 0 ? '700 16px Georgia, serif' : '13px Georgia, serif';
+      ctx.fillStyle = deg === 0 ? '#ff9f6e' : '#fff7e0';
+      ctx.fillText(names[deg], x, y0 + 21);
+    } else {
+      ctx.globalAlpha = fade * 0.8;
+      ctx.fillStyle = '#b8d0b0';
+      ctx.fillRect(x - 1, y0 + 17, 2, 7);
+    }
+  }
+  ctx.globalAlpha = 1;
+  const marker = (bearing, color, diamond) => {
+    let diff = ((bearing - heading + 540) % 360) - 180;
+    const clamped = clamp(diff, -span / 2 + 4, span / 2 - 4);
+    const x = VW / 2 + clamped / span * w;
+    ctx.globalAlpha = Math.abs(diff) > span / 2 ? 0.55 : 1;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    if (diamond) {
+      ctx.moveTo(x, y0 + 4); ctx.lineTo(x + 6, y0 + 12);
+      ctx.lineTo(x, y0 + 20); ctx.lineTo(x - 6, y0 + 12);
+    } else {
+      ctx.moveTo(x, y0 + 22); ctx.lineTo(x + 5, y0 + 12); ctx.lineTo(x - 5, y0 + 12);
+    }
+    ctx.closePath(); ctx.fill();
+    ctx.globalAlpha = 1;
+  };
+  const target = STAGES[G.stage].target();
+  if (target) marker(bearingTo(target.x, target.y), '#ffd166', true);
+  if (G.waypoint) marker(bearingTo(G.waypoint.x, G.waypoint.y), '#78dcff', false);
+  ctx.restore();
+  // centre needle: where Wren faces right now
+  ctx.fillStyle = '#ffd166';
+  ctx.beginPath();
+  ctx.moveTo(VW / 2, y0 + 26); ctx.lineTo(VW / 2 - 6, y0 + 34); ctx.lineTo(VW / 2 + 6, y0 + 34);
+  ctx.closePath(); ctx.fill();
+}
 function drawHUD() {
   // vitals, top-left
-  panel(16, 16, 252, 104);
+  panel(16, 16, 286, 104);
   ctx.font = '700 16px Georgia, serif'; ctx.textAlign = 'left';
   ctx.fillStyle = '#fff7e0';
   ctx.fillText(P.ride === 'horse' ? 'Riding Cinder' : P.ride === 'boat' ? 'Rowing the Minnow' : 'Wren of Emberfall', 34, 42);
-  bar(58, 54, 188, P.hp / 100, '#e85454', '♥');
-  bar(58, 78, 188, P.stamina / 100, '#7fd069', '⚡');
+  bar(58, 54, 220, P.hp / 100, '#e85454', '♥');
+  bar(58, 78, 220, P.stamina / 100, '#7fd069', '⚡');
   ctx.font = '15px Georgia, serif'; ctx.fillStyle = '#ffe9a3';
-  ctx.fillText(`◆ shards ${G.shards}/5   ♨ lit ${G.beaconsLit}/3   ● ${G.coins} coins`, 34, 114);
+  ctx.fillText(`◆ shards ${G.shards}/5  ♨ lit ${G.beaconsLit}/3  ● ${G.coins}  ✦ gold ${G.gold}/7`, 34, 114);
 
   // quest tracker, left under vitals
   const stage = STAGES[G.stage];
@@ -1256,6 +1449,8 @@ function drawHUD() {
 
   // minimap, top-right
   drawMinimap(VW - 252, 30, 228, 171, false);
+
+  drawCompass();
 
   // location banner when entering somewhere new
   if (G.bannerT > 0) {
@@ -1343,6 +1538,7 @@ function drawTitle() {
   centreText('Gather 5 ember shards, relight the beacons, bring back the morning.', 324, 19, '#ffe9a3');
   centreText('WASD / arrows — move        Shift — sprint        E — talk, ride, light', 366, 17, '#d8e8d0');
   centreText('M — map        H — help        P — pause        Mouse — click to walk, wheel to zoom', 394, 17, '#d8e8d0');
+  centreText('✦ Seven golden apples hide off the roads — and the deer are watching ✦', 424, 16, '#ffd95e');
   const pulse = 0.72 + Math.sin(G.t * 3.2) * 0.28;
   ctx.globalAlpha = pulse;
   centreText('▶  Press ENTER or click to begin', 492, 26, '#ffd166', true);
@@ -1356,8 +1552,8 @@ function drawPause() {
 }
 function drawHelp() {
   dim(0.62);
-  panel(VW / 2 - 340, VH / 2 - 250, 680, 500);
-  centreText('How to wander Emberfall Vale', VH / 2 - 198, 30, '#ffd166', true);
+  panel(VW / 2 - 340, VH / 2 - 262, 680, 524);
+  centreText('How to wander Emberfall Vale', VH / 2 - 212, 30, '#ffd166', true);
   const rows = [
     ['Move', 'W A S D or arrow keys (or click the ground)'],
     ['Sprint', 'Hold Shift — watch the green stamina bar'],
@@ -1370,17 +1566,19 @@ function drawHelp() {
     ['Sound', 'V toggles the little chimes'],
     ['', ''],
     ['Quest', 'Talk to Elder Mara → 5 shards → 3 beacons → home'],
-    ['Tips', 'Apples heal. Cacti prickle. The lake isle hides a shard.']
+    ['Compass', 'Top strip: ◆ gold diamond points at your quest'],
+    ['Secrets', '7 golden apples hide off-road — walk over to take'],
+    ['Tips', 'Apples heal. Cacti prickle. Rabbits startle easily.']
   ];
   ctx.font = '17px Georgia, serif';
   rows.forEach(([k, v], i) => {
-    const y = VH / 2 - 148 + i * 33;
+    const y = VH / 2 - 164 + i * 29;
     ctx.textAlign = 'right'; ctx.fillStyle = '#ffd166';
     ctx.fillText(k, VW / 2 - 250, y);
     ctx.textAlign = 'left'; ctx.fillStyle = '#fff7e0';
     ctx.fillText(v, VW / 2 - 228, y);
   });
-  centreText('H / Esc — back to the vale', VH / 2 + 228, 17, '#b8d0b0');
+  centreText('H / Esc — back to the vale', VH / 2 + 240, 17, '#b8d0b0');
 }
 function drawMap() {
   dim(0.6);
@@ -1400,7 +1598,7 @@ function drawWin() {
   const mins = Math.max(1, Math.round((performance.now() - G.startedAt) / 60000));
   centreText('Every beacon burns, the ships find the shore,', VH / 2 - 34, 20, '#fff7e0');
   centreText('and Emberfall wakes to a proper morning.', VH / 2 - 4, 20, '#fff7e0');
-  centreText(`Shards ${G.shards}/5 · Beacons ${G.beaconsLit}/3 · Coins ${G.coins} · about ${mins} min`, VH / 2 + 40, 18, '#ffe9a3');
+  centreText(`Shards ${G.shards}/5 · Beacons ${G.beaconsLit}/3 · Coins ${G.coins} · ✦ Gold ${G.gold}/7 · about ${mins} min`, VH / 2 + 40, 18, '#ffe9a3');
   centreText('ENTER — keep wandering the vale', VH / 2 + 84, 19, '#ffd166', true);
 }
 
@@ -1547,6 +1745,7 @@ function update(dt) {
   if (P.moving) {
     mx /= len; my /= len;
     P.vx = mx * speed; P.vy = my * speed;
+    G.heading = (Math.atan2(P.vx, -P.vy) * 180 / Math.PI + 360) % 360;
     if (mx) P.dir = mx > 0 ? 1 : -1;
     P.face = Math.abs(my) > Math.abs(mx) ? (my > 0 ? 'down' : 'up') : 'side';
     const byBoat = P.ride === 'boat';
@@ -1572,6 +1771,17 @@ function update(dt) {
     if (!c.taken && dist(P.x, P.y, c.x, c.y) < 42) {
       c.taken = true; G.coins++; sfx.coin();
       burst(c.x, c.y - 10, '#ffd166', 10);
+    }
+  }
+  // golden apple pickups (walk-over, like coins)
+  for (const a of GOLDEN) {
+    if (!a.taken && dist(P.x, P.y, a.x, a.y) < 44) {
+      a.taken = true; G.gold++;
+      P.hp = clamp(P.hp + 15, 0, 100);
+      burst(a.x, a.y - 16, '#ffd95e', 26); sfx.pickup();
+      toast(G.gold >= GOLDEN.length
+        ? '✦ All seven golden apples! The vale sparkles for you ✦'
+        : `✦ Golden apple ${G.gold} / ${GOLDEN.length} — sweet as sunrise ♥`);
     }
   }
   // cactus prickles
@@ -1655,28 +1865,28 @@ function applyShot(n) {
     G.mode = 'title'; G.dayT = 0.50; G.stage = 0;
     P.x = 820; P.y = 1580; cam.x = 820; cam.y = 1420; G.zoom = 0.92;
   } else if (n === 2) {
-    G.mode = 'play'; G.dayT = 0.28; G.stage = 1; G.shards = 2;
+    G.mode = 'play'; G.dayT = 0.28; G.stage = 1; G.shards = 2; G.gold = 1;
     shards[0].taken = true; shards[1].taken = true;
     P.x = 1620; P.y = 1262; P.ride = 'horse'; P.dir = 1; P.moving = true;
     P.vx = 430; P.vy = 40; cam.x = 1780; cam.y = 1190; G.zoom = 0.95;
-    G.banner = 'The Lakeside Road'; G.bannerT = 2.4;
+    G.banner = 'The Lakeside Road'; G.bannerT = 2.4; G.heading = 95;
     toast('Cinder gallops the lakeside road — shard 3 glows on the isle ◆');
   } else if (n === 3) {
-    G.mode = 'play'; G.dayT = 0.47; G.stage = 2; G.shards = 5; G.beaconsLit = 1;
+    G.mode = 'play'; G.dayT = 0.47; G.stage = 2; G.shards = 5; G.beaconsLit = 1; G.gold = 3;
     shards.forEach(s => { s.taken = true; });
     BEACONS[1].lit = true;
     P.x = 2240; P.y = 980; P.ride = 'boat'; P.moving = true;
     BOAT.x = P.x; BOAT.y = P.y; BOAT.angle = 0.12;
     cam.x = 2320; cam.y = 950; G.zoom = 0.95;
-    G.banner = 'Mirror Lake'; G.bannerT = 2.4;
+    G.banner = 'Mirror Lake'; G.bannerT = 2.4; G.heading = 75;
     toast('All five shards gathered — light the three beacons ♨');
   } else if (n === 4) {
-    G.mode = 'play'; G.dayT = 0.57; G.stage = 3; G.shards = 5; G.beaconsLit = 3;
+    G.mode = 'play'; G.dayT = 0.57; G.stage = 3; G.shards = 5; G.beaconsLit = 3; G.gold = 5;
     shards.forEach(s => { s.taken = true; });
     BEACONS.forEach(b => { b.lit = true; });
     P.x = 2845; P.y = 470; P.dir = 1;
     cam.x = 2540; cam.y = 410; G.zoom = 0.98;
-    G.banner = 'Dawn Shrine'; G.bannerT = 2.4;
+    G.banner = 'Dawn Shrine'; G.bannerT = 2.4; G.heading = 45;
     G.dialogue = { name: 'Hermit Ysolde', at: 0,
       lines: ['The shrine remembers every dawn, even the stolen ones.'] };
   }
